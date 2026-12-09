@@ -262,11 +262,11 @@
     .kh-rules { margin:6px 0 0; padding-left:20px; font-size:13px; color:#475569; line-height:1.8; }
 
     .verse-title small { font-size:12px; font-weight:500; color:#64748b; }
-    .word-inputs.khl { display:flex; gap:20px; align-items:flex-start; margin-bottom:12px; }
+    .word-inputs.khl { display:flex; gap:46px; align-items:flex-start; margin-bottom:12px; }
     .wak { display:grid; gap:8px; min-width:0; align-items:start; }
     .wak-front { flex:5 1 0%; grid-template-columns:repeat(5,minmax(0,1fr)); }
     .wak-back  { flex:var(--n,2) 1 0%; grid-template-columns:repeat(var(--n,2),minmax(0,1fr)); position:relative; }
-    .wak-back::before { content:''; position:absolute; left:-11px; top:2px; bottom:2px; border-left:2px dashed #cbd5e1; }
+    .wak-back::before { content:''; position:absolute; left:-24px; top:2px; bottom:2px; border-left:2px dashed #cbd5e1; }
     .word-inputs.khl .word-group { min-width:0; }
     .word-inputs.khl .word-input { padding:9px 2px; font-size:15px; }
     .tone-badge { font-size:10px; font-weight:700; padding:0 7px; border-radius:8px; line-height:16px; min-height:16px; white-space:nowrap; }
@@ -299,7 +299,7 @@
     .lt-soi { opacity:.75; }
     .cr-gap { display:inline-block; width:14px; }
     @media (max-width: 768px) {
-      .word-inputs.khl { gap:16px; }
+      .word-inputs.khl { gap:30px; }
       .word-inputs.khl .wak-front { flex:none; min-width:340px; }
       .word-inputs.khl .wak-back  { flex:none; min-width:calc(var(--n,2) * 66px); }
       .word-inputs.khl .word-group { min-width:0; max-width:none; }
@@ -455,12 +455,14 @@
     .largetext-content {
       text-align: center; color: white;
       font-family: 'Prompt', 'Kanit', 'Noto Sans Thai', sans-serif;
-      line-height: 1.9; max-width: 900px; width: 100%;
+      line-height: 1.9; max-width: 96vw; width: 100%;
       overflow-y: auto; max-height: calc(100vh - 140px);
     }
     .largetext-verse { margin-bottom: 4px; }
-    .lt-grid { display:grid; grid-auto-rows:auto; column-gap:2.2em; width:fit-content; max-width:100%; margin:0 auto; text-align:left; }
+    .lt-grid { display:grid; grid-auto-rows:auto; column-gap:0; width:max-content; margin:0 auto; text-align:left; }
     .lt-grid > div { white-space:nowrap; }
+    .lt-grid > .lt-b { padding-left:2.2em; }
+    .lt-grid .lt-soi { margin-left:.4em; }
     .lt-grid > .lt-sp { grid-column:1/-1; height:1.2em; }
     .largetext-gap { margin-bottom: 2em; }
     .modal-title    { font-size: 20px; font-weight: 700; color: #1e293b; margin: 0 0 4px; }
@@ -2600,7 +2602,7 @@ function openLargeText() {
       });
       if (fr.length || bk.length || soi.length) {
         if (soi.length) hasSoi = true;
-        sCells += `<div>${fr.join('')}</div><div>${bk.join('')}</div><div class="lt-soi">${soi.join('')}</div>`;
+        sCells += `<div>${fr.join('')}</div><div class="lt-b">${bk.join('')}${soi.length ? '<span class="lt-soi">' + soi.join('') + '</span>' : ''}</div>`;
       }
     }
     if (sCells) {
@@ -2608,7 +2610,7 @@ function openLargeText() {
       cells += sCells; firstStanza = false; any = true;
     }
   }
-  const html = any ? `<div class="lt-grid" style="grid-template-columns:${hasSoi ? 'max-content max-content max-content' : 'max-content max-content'}">${hasSoi ? cells : cells.replace(/<div class="lt-soi"><\/div>/g, '')}</div>` : '';
+  const html = any ? `<div class="lt-grid" style="grid-template-columns:max-content max-content">${cells}</div>` : '';
   content.innerHTML = any
     ? html
     : '<p style="color:rgba(255,255,255,0.35);font-size:1.2rem;">ยังไม่มีข้อความ กรุณากรอกคำในบาท</p>';

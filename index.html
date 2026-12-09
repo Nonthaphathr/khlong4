@@ -286,6 +286,7 @@
     .tone-fb.ok  { color:#15803d; }
     .tone-fb.bad { color:#b91c1c; }
     .tone-fb.na  { color:#92400e; }
+    .tone-fb.info { color:#1d4ed8; }
     .word-input.soi-cell { background:#fff7fb; border-style:dashed; border-color:#f0abcf; }
     .soi-row { display:flex; align-items:center; gap:10px; flex-wrap:wrap; margin:-2px 0 12px; }
     .soi-btn { border:1.5px dashed #ec4899; background:#fff; color:#9d174d; font-size:12px; font-weight:600; padding:3px 12px; border-radius:999px; cursor:pointer; font-family:inherit; }
@@ -458,6 +459,9 @@
       overflow-y: auto; max-height: calc(100vh - 140px);
     }
     .largetext-verse { margin-bottom: 4px; }
+    .lt-grid { display:grid; grid-auto-rows:auto; column-gap:2.2em; width:fit-content; max-width:100%; margin:0 auto; text-align:left; }
+    .lt-grid > div { white-space:nowrap; }
+    .lt-grid > .lt-sp { grid-column:1/-1; height:1.2em; }
     .largetext-gap { margin-bottom: 2em; }
     .modal-title    { font-size: 20px; font-weight: 700; color: #1e293b; margin: 0 0 4px; }
     .modal-subtitle { font-size: 13px; color: #64748b; margin: 0 0 20px; }
@@ -985,7 +989,7 @@ body.cr-accepted .word-input{background:#f1f5f9;}
     <div class="dg-legend">
       <span class="dg-c dg-ek">เอก</span> ไม้เอก/คำตาย
       <span class="dg-c dg-tho">โท</span> ไม้โท
-      <span class="dg-c dg-sup">สุภาพ</span> ห้ามมีรูปวรรณยุกต์
+      <span class="dg-c dg-sup">สุภาพ</span> ควรใช้คำสุภาพ (ไม่มีรูปวรรณยุกต์)
       <span class="dg-c dg-end">จบ</span> ท้ายบท (ห้ามคำตาย)
     </div>
   </div>
@@ -1001,7 +1005,7 @@ body.cr-accepted .word-input{background:#f1f5f9;}
       <li>คำสุดท้ายบาท ๑ (คำที่ ๗) → คำที่ ๕ ของ<strong>บาท ๒ หรือ บาท ๓</strong> (อย่างใดอย่างหนึ่ง)</li>
       <li>คำสุดท้ายบาท ๒ (คำที่ ๗) → คำที่ ๕ ของ<strong>บาท ๔</strong></li>
       <li>คำสุดท้ายของบท (บาท ๔ คำที่ ๙) → คำที่ ๑, ๒ หรือ ๓ ของ<strong>บาท ๑ บทถัดไป</strong></li>
-      <li>คำที่ ๗ บาท ๑ และคำที่ ๕ บาท ๒–๓ ต้องเป็น<strong>คำสุภาพ</strong> · ห้ามใช้คำเดียวกันรับส่งสัมผัส · ห้ามจบบทด้วยคำตาย</li>
+      <li>คำที่ ๗ บาท ๑ และคำที่ ๕ บาท ๒–๓ ควรเป็น<strong>คำสุภาพ</strong> (อนุโลมให้ใช้คำไม่สุภาพได้) · ห้ามใช้คำเดียวกันรับส่งสัมผัส · ห้ามจบบทด้วยคำตาย</li>
       <li>บาท ๑ คำที่ ๔–๕ (เอก–โท) <strong>สลับที่กันได้</strong></li>
     </ul>
   </div>
@@ -1870,7 +1874,7 @@ function khToneCheck(word, role) {
   }
   if (role === 'supap') {
     if (!marked) return { st: 'ok', label: 'คำสุภาพ' };
-    return { st: 'bad', msg: 'ห้ามมีรูปวรรณยุกต์ (ใช้คำสุภาพ)' };
+    return { st: 'info', msg: 'ควรใช้คำสุภาพ' };
   }
   if (role === 'end') {
     if (!marked && !isDeadSyllable(w)) return { st: 'ok', label: 'จบด้วยคำเป็น' };
@@ -2223,6 +2227,7 @@ function khRenderTone(words) {
     const fb = inp.parentElement.querySelector('.tone-fb'); if (!fb) return;
     if (r.st === 'ok')        { fb.textContent = '✓ ' + r.label; fb.className = 'tone-fb ok'; }
     else if (r.st === 'bad')  { fb.textContent = '✗ ' + r.msg;   fb.className = 'tone-fb bad'; }
+    else if (r.st === 'info') { fb.textContent = 'ℹ ' + r.msg;    fb.className = 'tone-fb info'; }
     else if (r.st === 'span') { fb.textContent = r.label;        fb.className = 'tone-fb na'; }
   });
 }
@@ -2285,16 +2290,22 @@ function yaniAnalyze() {
 }
 
 // ปรับขนาดตัวอักษรให้บทประพันธ์พอดีกับภาพ (วรรคหน้าชิดขวา / วรรคหลังชิดซ้าย)
-function khFitFont(ctx, stanzas, leftAvail, rightAvail, base) {
-  let fs = base || 38;
+function khBlockW(ctx, stanzas) {
   const txt = arr => arr.filter(w => w.word !== '').map(w => w.word).join('');
+  let fw = 0, bw = 0;
+  stanzas.forEach(rows => rows.forEach(pair => {
+    fw = Math.max(fw, ctx.measureText(txt(pair[0])).width);
+    bw = Math.max(bw, ctx.measureText(txt(pair[1])).width);
+  }));
+  return { fw, bw };
+}
+// หาขนาดอักษรที่ทำให้ก้อนข้อความ (วรรคหน้า + ช่องว่าง + วรรคหลัง) พอดีความกว้าง
+function khFitFont(ctx, stanzas, availW, gap, base) {
+  let fs = base || 38;
   for (; fs > 22; fs -= 1) {
     ctx.font = '500 ' + fs + 'px Prompt';
-    let ok = true;
-    stanzas.forEach(rows => rows.forEach(pair => {
-      if (ctx.measureText(txt(pair[0])).width > leftAvail || ctx.measureText(txt(pair[1])).width > rightAvail) ok = false;
-    }));
-    if (ok) break;
+    const b = khBlockW(ctx, stanzas);
+    if (b.fw + gap + b.bw <= availW) break;
   }
   return fs;
 }
@@ -2576,9 +2587,9 @@ async function loadFromCloud(configId) {
 // ===== LARGE TEXT VIEW =====
 function openLargeText() {
   const content = document.getElementById('largetext-content');
-  let html = '', any = false;
+  let cells = '', any = false, hasSoi = false, firstStanza = true;
   for (let s = 1; s <= totalStanzas; s++) {
-    let sHTML = '', sAny = false;
+    let sCells = '';
     for (let v = 1; v <= 4; v++) {
       const inputs = document.querySelectorAll(`[data-verse="${vid(s,v)}"]`);
       const fr = [], bk = [], soi = [];
@@ -2588,13 +2599,16 @@ function openLargeText() {
         (p <= KH_FRONT ? fr : p <= KH_BASE_LEN[v] ? bk : soi).push(w);
       });
       if (fr.length || bk.length || soi.length) {
-        const parts = [fr.join(''), bk.join('')].filter(Boolean).join('<span class="lt-gap"></span>') + (soi.length ? '<span class="lt-gap"></span><span class="lt-soi">' + soi.join('') + '</span>' : '');
-        sHTML += `<div class="largetext-verse">${parts}</div>`;
-        sAny = any = true;
+        if (soi.length) hasSoi = true;
+        sCells += `<div>${fr.join('')}</div><div>${bk.join('')}</div><div class="lt-soi">${soi.join('')}</div>`;
       }
     }
-    if (sAny) html += `<div class="${s < totalStanzas ? 'largetext-gap' : ''}">${sHTML}</div>`;
+    if (sCells) {
+      if (!firstStanza) cells += '<div class="lt-sp"></div>';
+      cells += sCells; firstStanza = false; any = true;
+    }
   }
+  const html = any ? `<div class="lt-grid" style="grid-template-columns:${hasSoi ? 'max-content max-content max-content' : 'max-content max-content'}">${hasSoi ? cells : cells.replace(/<div class="lt-soi"><\/div>/g, '')}</div>` : '';
   content.innerHTML = any
     ? html
     : '<p style="color:rgba(255,255,255,0.35);font-size:1.2rem;">ยังไม่มีข้อความ กรุณากรอกคำในบาท</p>';
@@ -2880,9 +2894,7 @@ async function saveCompositionImage(colorMode) {
 
   // ===== บทประพันธ์ =====
   y = cardY + cardPad + titleBlockH;
-  const colGap = 70;             // ช่องว่างกลางสองวรรค
-  const leftAnchor  = centerX - colGap / 2;
-  const rightAnchor = centerX + colGap / 2;
+  const colGap = 110;            // ช่องว่างระหว่างวรรคหน้า-วรรคหลัง
 
   // วาดวรรค (array ของ {word,color}) แบบจัดชิดซ้าย/ขวาเทียบ anchor
   function drawVerse(words, anchorX, align) {
@@ -2901,12 +2913,16 @@ async function saveCompositionImage(colorMode) {
     ctx.textAlign = prevAlign;
   }
 
-  const khFs = khFitFont(ctx, stanzas, leftAnchor - (cardX + 52), (cardX + cardW - 52) - rightAnchor, 38);
+  const khFs = khFitFont(ctx, stanzas, cardW - 104, colGap, 38);
+  ctx.font = '500 ' + khFs + 'px Prompt';
+  const khB = khBlockW(ctx, stanzas);
+  const frontX = centerX - (khB.fw + colGap + khB.bw) / 2;   // ก้อนข้อความอยู่กึ่งกลาง
+  const backX  = frontX + khB.fw + colGap;                   // วรรคหลังเริ่มตรงกันทุกบรรทัด
   stanzas.forEach((rows, si) => {
     rows.forEach(([a, b]) => {
       ctx.font = '500 ' + khFs + 'px Prompt';
-      drawVerse(a, leftAnchor, 'right');
-      drawVerse(b, rightAnchor, 'left');
+      drawVerse(a, frontX, 'left');
+      drawVerse(b, backX, 'left');
       y += lineHeight;
     });
     if (si < stanzas.length - 1) y += stanzaGap;
@@ -5517,7 +5533,7 @@ document.addEventListener('DOMContentLoaded', async () => {
     }
 
     y = cardY + cardPad + titleBlockH;
-    var colGap = 70, leftAnchor = centerX - colGap / 2, rightAnchor = centerX + colGap / 2;
+    var colGap = 110;
 
     function drawVerse(words, anchorX, align) {
       var parts = words.filter(function (w) { return w.word !== ''; });
@@ -5533,12 +5549,16 @@ document.addEventListener('DOMContentLoaded', async () => {
       ctx.textAlign = prev;
     }
 
-    var khFs = khFitFont(ctx, stanzas, leftAnchor - (cardX + 52), (cardX + cardW - 52) - rightAnchor, 38);
+    var khFs = khFitFont(ctx, stanzas, cardW - 104, colGap, 38);
+    ctx.font = '500 ' + khFs + 'px Prompt';
+    var khB = khBlockW(ctx, stanzas);
+    var frontX = centerX - (khB.fw + colGap + khB.bw) / 2;
+    var backX = frontX + khB.fw + colGap;
     stanzas.forEach(function (rows, si) {
       rows.forEach(function (pair) {
         ctx.font = '500 ' + khFs + 'px Prompt';
-        drawVerse(pair[0], leftAnchor, 'right');
-        drawVerse(pair[1], rightAnchor, 'left');
+        drawVerse(pair[0], frontX, 'left');
+        drawVerse(pair[1], backX, 'left');
         y += lineHeight;
       });
       if (si < stanzas.length - 1) y += stanzaGap;
@@ -5644,16 +5664,32 @@ document.addEventListener('DOMContentLoaded', async () => {
       return dRun(w.word, { size: 32, color: w.color ? w.color.replace('#', '').toUpperCase() : null });
     }).join('');
   }
-  function dPoemTable(stanzaRows) {
-    var rows = stanzaRows.map(function (pair) {
-      return '<w:tr>' +
-        '<w:tc><w:tcPr><w:tcW w:w="3800" w:type="dxa"/></w:tcPr>' + dPara(dVerseRuns(pair[0]), { align: 'right' }) + '</w:tc>' +
-        '<w:tc><w:tcPr><w:tcW w:w="3800" w:type="dxa"/></w:tcPr>' + dPara(dVerseRuns(pair[1]), { align: 'left' }) + '</w:tc>' +
-        '</w:tr>';
-    }).join('');
-    return '<w:tbl><w:tblPr><w:tblW w:w="0" w:type="auto"/><w:jc w:val="center"/>' + dBorders('nil') +
-      '<w:tblCellMar><w:left w:w="80" w:type="dxa"/><w:right w:w="80" w:type="dxa"/></w:tblCellMar></w:tblPr>' +
-      '<w:tblGrid><w:gridCol w:w="3800"/><w:gridCol w:w="3800"/></w:tblGrid>' + rows + '</w:tbl>';
+  // ประมาณความกว้างข้อความไทย (twips) ที่ฟอนต์ 16pt — ไม่นับสระ/วรรณยุกต์ที่ซ้อนบน-ล่าง
+  function dEstW(arr) {
+    var t = arr.filter(function (w) { return w.word; }).map(function (w) { return w.word; }).join('');
+    return t.replace(/[\u0E31\u0E34-\u0E3A\u0E47-\u0E4E]/g, '').length * 185;
+  }
+  function dPoemTable(stanzas) {
+    var fw = 1500, bw = 900, gap = 700;
+    stanzas.forEach(function (rows) { rows.forEach(function (pair) {
+      fw = Math.max(fw, dEstW(pair[0]) + 120); bw = Math.max(bw, dEstW(pair[1]) + 120);
+    }); });
+    var rows = '';
+    stanzas.forEach(function (st, si) {
+      if (si > 0) rows += '<w:tr><w:trPr><w:trHeight w:val="360"/></w:trPr><w:tc><w:tcPr><w:tcW w:w="' + fw + '" w:type="dxa"/></w:tcPr>' + dPara('') + '</w:tc>' +
+        '<w:tc><w:tcPr><w:tcW w:w="' + gap + '" w:type="dxa"/></w:tcPr>' + dPara('') + '</w:tc>' +
+        '<w:tc><w:tcPr><w:tcW w:w="' + bw + '" w:type="dxa"/></w:tcPr>' + dPara('') + '</w:tc></w:tr>';
+      st.forEach(function (pair) {
+        rows += '<w:tr>' +
+          '<w:tc><w:tcPr><w:tcW w:w="' + fw + '" w:type="dxa"/></w:tcPr>' + dPara(dVerseRuns(pair[0]), { align: 'left' }) + '</w:tc>' +
+          '<w:tc><w:tcPr><w:tcW w:w="' + gap + '" w:type="dxa"/></w:tcPr>' + dPara('') + '</w:tc>' +
+          '<w:tc><w:tcPr><w:tcW w:w="' + bw + '" w:type="dxa"/></w:tcPr>' + dPara(dVerseRuns(pair[1]), { align: 'left' }) + '</w:tc>' +
+          '</w:tr>';
+      });
+    });
+    return '<w:tbl><w:tblPr><w:tblW w:w="' + (fw + gap + bw) + '" w:type="dxa"/><w:jc w:val="center"/><w:tblLayout w:type="fixed"/>' + dBorders('nil') +
+      '<w:tblCellMar><w:left w:w="40" w:type="dxa"/><w:right w:w="40" w:type="dxa"/></w:tblCellMar></w:tblPr>' +
+      '<w:tblGrid><w:gridCol w:w="' + fw + '"/><w:gridCol w:w="' + gap + '"/><w:gridCol w:w="' + bw + '"/></w:tblGrid>' + rows + '</w:tbl>';
   }
   function dLegend() {
     return dPara(
@@ -5702,7 +5738,7 @@ document.addEventListener('DOMContentLoaded', async () => {
     if (!st.length) {
       out += dPara(dRun('(นักเรียนยังไม่ได้เริ่มแต่ง)', { size: 30, color: '999999' }), { align: 'center' });
     } else {
-      st.forEach(function (rows) { out += dPoemTable(rows) + dPara(''); });
+      out += dPoemTable(st) + dPara('');
       if (colorMode) out += dLegend();
     }
     out += dPara(dRun('ความคืบหน้า ' + item.filled + '/' + item.total + ' คำ   ·   ' + crThaiDate(),

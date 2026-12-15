@@ -1479,6 +1479,12 @@ function hasAiVowel(word) {
 function getFinalConsonantGroup(word) {
   if (hasAiVowel(word)) return 'เกย';
 
+  // คำสระหน้า เ- แ- โ- ที่ไม่มีตัวสะกด (แท แพ เก โต แปร โทร แหม): พยัญชนะท้ายคำคือพยัญชนะต้น ไม่ใช่ตัวสะกด → แม่ ก กา
+  if ('เแโ'.includes(word.charAt(0))) {
+    const rest = word.substring(1);
+    if (/^[ก-ฮ]$/.test(rest) || /^[กขคตปผพท]ร$/.test(rest) || /^ห[งยญรนลมว]$/.test(rest)) return 'กกา';
+  }
+
   const map = {
     'ก':'กก','ข':'กก','ค':'กก','ฆ':'กก',
     'จ':'กด','ช':'กด','ซ':'กด','ด':'กด','ต':'กด','ถ':'กด','ท':'กด','ธ':'กด',

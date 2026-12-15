@@ -2206,7 +2206,11 @@ function khRenderLink(L) {
     if (sw) khFb(sIn, '⏳ รอคำคู่สัมผัส', 'samphus-pending');
     filledR.forEach(c => khFb(recvIn(c), '⏳ รอคำส่งสัมผัส', 'samphus-pending'));
   } else if (L.status === 'partial') {
-    khFb(sIn, `⏳ ยังไม่สัมผัสกับ "${filledR.map(c => c.word).join('" / "')}" — ยังมีตำแหน่งรับอื่นให้ลองอีก`, 'samphus-pending');
+    // กรอกตำแหน่งรับไว้แล้วแต่ยังไม่สัมผัส → เตือนสีแดงที่คำนั้นทันที (ยังมีตำแหน่งรับอื่นให้ลองได้)
+    const emptyR = L.recv.filter(c => !c.word && !c.unaligned);
+    const altTxt = emptyR.length ? ` · หรือลองรับที่ตำแหน่งอื่น (${emptyR.map(c => `คำที่ ${c.p} บาทที่ ${khVerseOf(c.gid)}`).join(' / ')})` : '';
+    khFb(sIn, `❌ ไม่สัมผัสกับ "${filledR.map(c => c.word).join('" / "')}"${connText}${altTxt}`, 'samphus-incorrect');
+    filledR.forEach(c => khFb(recvIn(c), `❌ ไม่สัมผัสกับ "${sw}"${connText}`, 'samphus-incorrect'));
   } else if (L.status === 'ok') {
     if (L.dup) {
       const m = L.matched[0], warn = m.word === sw ? 'คำซ้ำ' : 'เสียงพ้อง';
@@ -2275,7 +2279,7 @@ function yaniAnalyze() {
 
   // 2) สัมผัสไม่ถูก
   khEvalLinks(words, totalStanzas).forEach(L => {
-    if (L.status !== 'bad') return;
+    if (L.status !== 'bad' && L.status !== 'partial') return;
     const filled = L.recv.filter(c => c.word && !c.unaligned);
     mark(L.send.gid, L.send.owner);
     filled.forEach(c => mark(c.gid, c.owner));

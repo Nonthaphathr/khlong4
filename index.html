@@ -1036,6 +1036,7 @@ body.cr-accepted .word-input{background:#f1f5f9;}
       <div class="button-group">
         <button class="reset-button" onclick="resetData()">🗑️ เคลียร์กล่องข้อความ</button>
         <button class="copy-button" id="btn-save-image" style="background:#16a34a;" onclick="openSaveImageModal()">🖼️ บันทึกเป็นภาพส่งครู</button>
+        <button class="copy-button" id="btn-worksheet" style="background:#0ea5e9;" onclick="openWorksheetExport()">📝 ส่งออกแบบฝึกกระดาษ (.docx)</button>
         <button class="copy-button" id="copy-button" onclick="copyToClipboard()">📋 คัดลอก</button>
       </div>
     </div>
@@ -6236,6 +6237,307 @@ document.addEventListener('DOMContentLoaded', async () => {
   } else {
     setTimeout(boot, 350);
   }
+})();
+</script>
+
+<script>
+// ===== ส่งออก "แบบฝึกกระดาษ" (.docx) — ฟอร์มช่องคำ + ป้ายเอก/โท + เส้นโยงสัมผัส =====
+(function () {
+  'use strict';
+  var FONT = 'TH Sarabun New';
+  var TH_NUM = '๐๑๒๓๔๕๖๗๘๙';
+  function thNum(n) { return String(n).replace(/[0-9]/g, function (d) { return TH_NUM[+d]; }); }
+  function esc(s) {
+    return String(s == null ? '' : s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+  }
+
+  // ---------- ขนาด/ตำแหน่ง (หน่วย twip: 1 pt = 20) ----------
+  var PAGE_W = 11906, PAGE_H = 16838, MAR_L = 1134, MAR_R = 1134, MAR_T = 1134, MAR_B = 1134;
+  var COL_LABEL = 900, COL_BOX = 800, COL_GAP = 340;
+  var TBL_W = COL_LABEL + 5 * COL_BOX + COL_GAP + 4 * COL_BOX;               // 8440
+  var TBL_X = MAR_L + Math.round((PAGE_W - MAR_L - MAR_R - TBL_W) / 2);       // ขอบซ้ายตาราง (จากขอบกระดาษ)
+  var H_BAND = 260, H_WRITE = 740, H_BOX = H_BAND + H_WRITE, H_GAP = 800, H_HEAD = 300, H_ARROW = 360, H_LAST = 460;
+  var PITCH = H_BOX + H_GAP;
+  // ส่วนหัวเอกสาร (เส้นสูงตายตัว เพื่อให้รู้พิกัดตาราง)
+  var HD = { title: 520, sub: 380, space: 160, line1: 460, line2: 460, space2: 200 };
+  var TBL_Y = MAR_T + HD.title + HD.sub + HD.space + HD.line1 + HD.line2 + HD.space2;
+
+  var C = { ek: 'FFF2CC', tho: 'DDEBF7', supap: 'E2F0D9', end: 'E7E6E6' };
+  var LINE = 'D9701A', CROSS = 'D4537E', SEND = 'E67E22', RECV = '9B59B6';
+
+  function colLeft(p) {   // ขอบซ้ายของช่องคำที่ p (จากขอบกระดาษ)
+    return p <= 5 ? TBL_X + COL_LABEL + (p - 1) * COL_BOX
+                  : TBL_X + COL_LABEL + 5 * COL_BOX + COL_GAP + (p - 6) * COL_BOX;
+  }
+  function cx(p) { return colLeft(p) + COL_BOX / 2; }
+  function boxTop(v) { return TBL_Y + H_HEAD + (v - 1) * PITCH; }
+  function boxBot(v) { return boxTop(v) + H_BOX; }
+  var GAP_C = TBL_X + COL_LABEL + 5 * COL_BOX + COL_GAP / 2;
+
+  // ---------- องค์ประกอบ XML พื้นฐาน ----------
+  function run(text, o) {
+    o = o || {};
+    var sz = o.size || 32;
+    var p = '<w:rFonts w:ascii="' + FONT + '" w:hAnsi="' + FONT + '" w:cs="' + FONT + '" w:eastAsia="' + FONT + '"/>';
+    if (o.bold) p += '<w:b/><w:bCs/>';
+    if (o.color) p += '<w:color w:val="' + o.color + '"/>';
+    p += '<w:sz w:val="' + sz + '"/><w:szCs w:val="' + sz + '"/>';
+    if (o.shade) p += '<w:shd w:val="clear" w:color="auto" w:fill="' + o.shade + '"/>';
+    return '<w:r><w:rPr>' + p + '</w:rPr>' + (o.tab ? '<w:tab/>' : '') +
+      (text === '' || text == null ? '' : '<w:t xml:space="preserve">' + esc(text) + '</w:t>') + '</w:r>';
+  }
+  function para(inner, o) {
+    o = o || {};
+    var pPr = '<w:pPr>';
+    if (o.tabs) pPr += '<w:tabs>' + o.tabs + '</w:tabs>';
+    pPr += '<w:spacing w:before="' + (o.before || 0) + '" w:after="' + (o.after || 0) + '"';
+    pPr += o.exact ? ' w:line="' + o.exact + '" w:lineRule="exact"' : ' w:line="240" w:lineRule="auto"';
+    pPr += '/>';
+    if (o.align) pPr += '<w:jc w:val="' + o.align + '"/>';
+    pPr += '</w:pPr>';
+    return '<w:p>' + pPr + (inner || '') + '</w:p>';
+  }
+  function borders(b) {   // b: {top,left,bottom,right} = 'color|sz' หรือ null (ไม่มีเส้น)
+    var out = '<w:tcBorders>';
+    ['top', 'left', 'bottom', 'right'].forEach(function (k) {
+      if (b && b[k]) {
+        var a = b[k].split('|');
+        out += '<w:' + k + ' w:val="' + (a[2] || 'single') + '" w:sz="' + (a[1] || 8) + '" w:space="0" w:color="' + a[0] + '"/>';
+      } else out += '<w:' + k + ' w:val="nil"/>';
+    });
+    return out + '</w:tcBorders>';
+  }
+  function cell(w, inner, o) {
+    o = o || {};
+    var pr = '<w:tcW w:w="' + w + '" w:type="dxa"/>';
+    if (o.span) pr += '<w:gridSpan w:val="' + o.span + '"/>';
+    pr += borders(o.b);
+    if (o.fill) pr += '<w:shd w:val="clear" w:color="auto" w:fill="' + o.fill + '"/>';
+    pr += '<w:tcMar><w:top w:w="0" w:type="dxa"/><w:left w:w="20" w:type="dxa"/><w:bottom w:w="0" w:type="dxa"/><w:right w:w="20" w:type="dxa"/></w:tcMar>';
+    pr += '<w:vAlign w:val="' + (o.v || 'center') + '"/>';
+    return '<w:tc><w:tcPr>' + pr + '</w:tcPr>' + (inner || para('', { exact: 200 })) + '</w:tc>';
+  }
+  function row(h, cells) {
+    return '<w:tr><w:trPr><w:cantSplit/><w:trHeight w:val="' + h + '" w:hRule="exact"/></w:trPr>' + cells + '</w:tr>';
+  }
+
+  // ---------- เส้นโยงสัมผัส (รูปหลายเหลี่ยมหักมุมฉาก, ลูกศรที่ปลาย) ----------
+  var shapeId = 100;
+  function emu(t) { return Math.round(t * 635); }
+  function polyline(pts, color, dashed) {
+    var xs = pts.map(function (p) { return p[0]; }), ys = pts.map(function (p) { return p[1]; });
+    var x0 = Math.min.apply(null, xs), y0 = Math.min.apply(null, ys);
+    var w = Math.max(Math.max.apply(null, xs) - x0, 1), h = Math.max(Math.max.apply(null, ys) - y0, 1);
+    var W = emu(w), H = emu(h), id = ++shapeId;
+    var path = pts.map(function (p, i) {
+      var t = i ? 'lnTo' : 'moveTo';
+      return '<a:' + t + '><a:pt x="' + emu(p[0] - x0) + '" y="' + emu(p[1] - y0) + '"/></a:' + t + '>';
+    }).join('');
+    return '<w:r><w:drawing><wp:anchor distT="0" distB="0" distL="0" distR="0" simplePos="0" relativeHeight="' + (251650000 + id) +
+      '" behindDoc="0" locked="0" layoutInCell="0" allowOverlap="1">' +
+      '<wp:simplePos x="0" y="0"/>' +
+      '<wp:positionH relativeFrom="page"><wp:posOffset>' + emu(x0) + '</wp:posOffset></wp:positionH>' +
+      '<wp:positionV relativeFrom="page"><wp:posOffset>' + emu(y0) + '</wp:posOffset></wp:positionV>' +
+      '<wp:extent cx="' + W + '" cy="' + H + '"/><wp:effectExtent l="0" t="0" r="0" b="0"/><wp:wrapNone/>' +
+      '<wp:docPr id="' + id + '" name="เส้นโยงสัมผัส ' + id + '"/><wp:cNvGraphicFramePr/>' +
+      '<a:graphic><a:graphicData uri="http://schemas.microsoft.com/office/word/2010/wordprocessingShape">' +
+      '<wps:wsp><wps:cNvSpPr/><wps:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="' + W + '" cy="' + H + '"/></a:xfrm>' +
+      '<a:custGeom><a:avLst/><a:gdLst/><a:ahLst/><a:cxnLst/><a:rect l="0" t="0" r="r" b="b"/>' +
+      '<a:pathLst><a:path w="' + W + '" h="' + H + '" fill="none">' + path + '</a:path></a:pathLst></a:custGeom>' +
+      '<a:noFill/><a:ln w="19050" cap="flat"><a:solidFill><a:srgbClr val="' + color + '"/></a:solidFill>' +
+      (dashed ? '<a:prstDash val="dash"/>' : '<a:prstDash val="solid"/>') +
+      '<a:miter lim="800000"/><a:tailEnd type="triangle" w="med" len="med"/></a:ln></wps:spPr><wps:bodyPr/></wps:wsp>' +
+      '</a:graphicData></a:graphic></wp:anchor></w:drawing></w:r>';
+  }
+  function rhymeLines(hasNext) {
+    var b1 = boxBot(1), b2 = boxBot(2), b3 = boxBot(3), b4 = boxBot(4);
+    var x5 = cx(5), x7 = cx(7), g1 = GAP_C - 80, g2 = GAP_C + 80;
+    var s = '';
+    s += polyline([[x7, b1], [x7, b1 + 220], [x5, b1 + 220], [x5, boxTop(2)]], LINE, false);                                   // บาท๑ ส่ง → บาท๒ รับ
+    s += polyline([[x7, b1], [x7, b1 + 500], [g1, b1 + 500], [g1, b2 + 500], [x5, b2 + 500], [x5, boxTop(3)]], LINE, true);   // บาท๑ ส่ง → บาท๓ รับ (ทางเลือก)
+    s += polyline([[x7, b2], [x7, b2 + 220], [g2, b2 + 220], [g2, b3 + 220], [x5, b3 + 220], [x5, boxTop(4)]], LINE, false);  // บาท๒ ส่ง → บาท๔ รับ
+    if (hasNext !== false) s += polyline([[cx(9), b4], [cx(9), b4 + H_ARROW]], CROSS, false);                                       // บาท๔ ส่งข้ามบท
+    return s;
+  }
+
+  // ---------- ตารางช่องคำของ 1 บท ----------
+  var KH = { EK: { 1: [4], 2: [2, 6], 3: [3, 7], 4: [2, 6] }, THO: { 1: [5], 2: [7], 3: [], 4: [5, 7] }, SUP: { 1: [7], 2: [5], 3: [5], 4: [] }, BASE: { 1: 7, 2: 7, 3: 7, 4: 9 } };
+  function toneOf(v, p) {
+    if (KH.EK[v].indexOf(p) >= 0) return ['เอก', C.ek, '7F6000'];
+    if (KH.THO[v].indexOf(p) >= 0) return ['โท', C.tho, '1F4E79'];
+    if (KH.SUP[v].indexOf(p) >= 0) return ['สุภาพ', C.supap, '375623'];
+    if (v === 4 && p === 9) return ['จบบท', C.end, '404040'];
+    return null;
+  }
+  function flagOf(s, v, p, hasPrev) {
+    if ((v === 1 && p === 7) || (v === 2 && p === 7)) return ['ส่ง', SEND];
+    if ((v === 2 || v === 3 || v === 4) && p === 5) return ['รับ', RECV];
+    if (v === 4 && p === 9) return ['ส่งต่อ', CROSS];
+    if (hasPrev && v === 1 && p <= 3) return ['รับต่อ', CROSS];
+    return null;
+  }
+  var GREY = 'A6A6A6', DASH = 'BFBFBF|6|dashed';
+
+  function stanzaTable(s, words, st) {
+    var hasPrev = s > 1;
+    var grid = '<w:gridCol w:w="' + COL_LABEL + '"/>';
+    for (var p = 1; p <= 9; p++) { if (p === 6) grid += '<w:gridCol w:w="' + COL_GAP + '"/>'; grid += '<w:gridCol w:w="' + COL_BOX + '"/>'; }
+    var rows = '';
+    // แถวหัว: วรรคหน้า / วรรคหลัง
+    rows += row(H_HEAD,
+      cell(COL_LABEL, '') +
+      cell(5 * COL_BOX, para(run('วรรคหน้า', { size: 24, color: '595959' }), { align: 'center', exact: 280 }), { span: 5 }) +
+      cell(COL_GAP, '') +
+      cell(4 * COL_BOX, para(run('วรรคหลัง', { size: 24, color: '595959' }), { align: 'center', exact: 280 }), { span: 4 }));
+    for (var v = 1; v <= 4; v++) {
+      var base = KH.BASE[v], band = '', write = '';
+      band += cell(COL_LABEL, '');
+      write += cell(COL_LABEL, para(run('บาท ' + thNum(v), { size: 32, bold: true }), { align: 'left', exact: 340 }), { v: 'center' });
+      for (var q = 1; q <= 9; q++) {
+        if (q === 6) { band += cell(COL_GAP, ''); write += cell(COL_GAP, ''); }
+        var inBase = q <= base, soi = !inBase && (v === 1 || v === 3);
+        if (!inBase && !soi) { band += cell(COL_BOX, ''); write += cell(COL_BOX, ''); continue; }
+        var tone = inBase ? toneOf(v, q) : ['สร้อย', 'F2F2F2', '7F7F7F'];
+        var flag = inBase ? flagOf(s, v, q, hasPrev) : null;
+        var col = soi ? DASH : GREY + '|8';
+        var bb = { top: col, left: col, right: col, bottom: null };
+        var wb = { top: null, left: col, right: col, bottom: col };
+        if (soi) { bb = { top: DASH, left: DASH, right: DASH, bottom: null }; wb = { top: null, left: DASH, right: DASH, bottom: DASH }; }
+        band += cell(COL_BOX, para(tone ? run(tone[0], { size: 22, color: tone[2] }) : '', { align: 'center', exact: 240 }), { b: bb, fill: tone ? tone[1] : null });
+        var key = 'v' + vid(s, v) + '_p' + q, w = words && words[key] ? String(words[key]).trim() : '';
+        var inner = w ? para(run(w, { size: 36 }), { align: 'center', exact: 400 }) : para('', { exact: 400 });
+        if (flag) inner += para(run(flag[0], { size: 18, color: flag[1], bold: true }), { align: 'right', exact: 200 });
+        write += cell(COL_BOX, inner, { b: wb, v: flag ? 'top' : 'center' });
+      }
+      rows += row(H_BAND, band) + row(H_WRITE, write);
+      if (v < 4) rows += row(H_GAP, cell(TBL_W, '', { span: 11 }));
+    }
+    // แถวท้าย: ป้ายส่งต่อบทถัดไป (เว้นแถวว่างให้ลูกศรสีชมพู)
+    rows += row(H_ARROW, cell(TBL_W, '', { span: 11 }));
+    var cb = CROSS + '|6';
+    var last = cell(COL_LABEL + 3 * COL_BOX, '', { span: 4 }) +
+      cell(2 * COL_BOX + COL_GAP + 4 * COL_BOX, para(run(s < st ? 'ส่งสัมผัสไปบทถัดไป · รับที่คำ ๑ ๒ หรือ ๓ ของบาท ๑' : 'จบบท', { size: 26, color: '72243E' }), { align: 'center', exact: 300 }),
+        { span: 7, fill: s < st ? 'FBEAF0' : null, v: 'center', b: s < st ? { top: cb, left: cb, right: cb, bottom: cb } : null });
+    rows += row(H_LAST, last);
+    return '<w:tbl><w:tblPr><w:tblW w:w="' + TBL_W + '" w:type="dxa"/><w:tblInd w:w="' + (TBL_X - MAR_L) + '" w:type="dxa"/>' +
+      '<w:tblLayout w:type="fixed"/><w:tblCellMar><w:left w:w="0" w:type="dxa"/><w:right w:w="0" w:type="dxa"/></w:tblCellMar></w:tblPr>' +
+      '<w:tblGrid>' + grid + '</w:tblGrid>' + rows + '</w:tbl>';
+  }
+
+  function legend() {
+    function chip(t, fill, color) { return run(' ' + t + ' ', { size: 24, shade: fill, color: color }); }
+    var o = { size: 24, color: '404040' };
+    var p1 = para(run('สัญลักษณ์ :  ', { size: 24, bold: true }) + chip('เอก', C.ek, '7F6000') + run(' คำเอก (คำตายแทนได้)   ', o) +
+      chip('โท', C.tho, '1F4E79') + run(' คำโท   ', o) + chip('สุภาพ', C.supap, '375623') + run(' ห้ามมีรูปวรรณยุกต์', o), { before: 200, exact: 340 });
+    var p2 = para(run('ส่ง', { size: 24, bold: true, color: SEND }) + run(' = ส่งสัมผัส   ', o) + run('รับ', { size: 24, bold: true, color: RECV }) + run(' = รับสัมผัส   ', o) +
+      run('เส้นทึบ', { size: 24, bold: true, color: LINE }) + run(' = โยงสัมผัส   ', o) + run('เส้นประ', { size: 24, bold: true, color: LINE }) + run(' = รับที่บาทนี้แทนได้อีกตำแหน่ง', o), { exact: 340 });
+    var p3 = para(run('วิธีใช้ : เขียนคำลงช่องละ ๑ คำ · คำสร้อยเติมได้เมื่อใจความไม่ครบ (ไม่นับในจำนวนคำ) · ห้ามใช้คำเดียวกันรับ-ส่งสัมผัส · ห้ามจบบทด้วยคำตาย', o), { before: 60, exact: 340 });
+    return p1 + p2 + p3;
+  }
+
+  function stanzaPage(s, st, words, title) {
+    var head = para(run('แบบฝึกแต่งโคลงสี่สุภาพ', { size: 40, bold: true }) + rhymeLines(s < st), { align: 'center', exact: HD.title });
+    head += para(run('โรงเรียนกระดุมทองวิทยา · กลุ่มสาระการเรียนรู้ภาษาไทย', { size: 26, color: '595959' }), { align: 'center', exact: HD.sub });
+    head += para('', { exact: HD.space });
+    var tab1 = '<w:tab w:val="left" w:leader="underscore" w:pos="5400"/><w:tab w:val="left" w:pos="5600"/><w:tab w:val="left" w:leader="underscore" w:pos="7300"/><w:tab w:val="left" w:pos="7500"/><w:tab w:val="left" w:leader="underscore" w:pos="8700"/>';
+    head += para(run('ชื่อ-สกุล ', { size: 32 }) + run('', { tab: true }) + run(' ชั้น ', { size: 32 }) + run('', { tab: true }) + run(' เลขที่ ', { size: 32 }) + run('', { tab: true }), { tabs: tab1, exact: HD.line1 });
+    var tab2 = '<w:tab w:val="left" w:leader="underscore" w:pos="6200"/>';
+    head += para(run('หัวข้อ ', { size: 32 }) + (title ? run(title, { size: 32 }) : '') + run('', { tab: true }) + run('     บทที่ ' + thNum(s) + (st > 1 ? ' จาก ' + thNum(st) : ''), { size: 32, bold: true }), { tabs: tab2, exact: HD.line2 });
+    head += para('', { exact: HD.space2 });
+    return head + stanzaTable(s, words, st) + legend();
+  }
+
+  async function loadJSZip() {
+    if (window.JSZip) return window.JSZip;
+    await new Promise(function (res, rej) {
+      var sc = document.createElement('script');
+      sc.src = 'https://cdnjs.cloudflare.com/ajax/libs/jszip/3.10.1/jszip.min.js';
+      sc.onload = res; sc.onerror = function () { rej(new Error('โหลดไลบรารีสร้างไฟล์ Word ไม่สำเร็จ (ตรวจสอบอินเทอร์เน็ต)')); };
+      document.head.appendChild(sc);
+    });
+    return window.JSZip;
+  }
+
+  async function buildWorksheetBlob(st, words, title, JSZipLib) {
+    var JSZipC = JSZipLib || await loadJSZip();
+    var body = '';
+    for (var s = 1; s <= st; s++) {
+      body += stanzaPage(s, st, words, title);
+      if (s < st) body += '<w:p><w:r><w:br w:type="page"/></w:r></w:p>';
+    }
+    body += '<w:sectPr><w:pgSz w:w="' + PAGE_W + '" w:h="' + PAGE_H + '"/><w:pgMar w:top="' + MAR_T + '" w:right="' + MAR_R + '" w:bottom="' + MAR_B + '" w:left="' + MAR_L + '" w:header="708" w:footer="708" w:gutter="0"/></w:sectPr>';
+    var doc = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>' +
+      '<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main" ' +
+      'xmlns:wp="http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing" ' +
+      'xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" ' +
+      'xmlns:wps="http://schemas.microsoft.com/office/word/2010/wordprocessingShape">' +
+      '<w:body>' + body + '</w:body></w:document>';
+    var ct = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>' +
+      '<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">' +
+      '<Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>' +
+      '<Default Extension="xml" ContentType="application/xml"/>' +
+      '<Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/>' +
+      '</Types>';
+    var rels = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>' +
+      '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">' +
+      '<Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="word/document.xml"/>' +
+      '</Relationships>';
+    var zip = new JSZipC();
+    zip.file('[Content_Types].xml', ct);
+    zip.folder('_rels').file('.rels', rels);
+    zip.folder('word').file('document.xml', doc);
+    return zip.generateAsync({ type: 'blob', mimeType: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document', compression: 'DEFLATE' });
+  }
+  if (typeof module !== 'undefined' && module.exports) module.exports = { buildWorksheetBlob: buildWorksheetBlob, stanzaPage: stanzaPage };
+
+  // ---------- หน้าต่างตัวเลือก + ปุ่ม ----------
+  function ensureModal() {
+    var m = document.getElementById('wsExportModal');
+    if (m) return m;
+    m = document.createElement('div');
+    m.id = 'wsExportModal'; m.className = 'modal-overlay';
+    m.innerHTML =
+      '<div class="mini-modal-box">' +
+      '<p class="mini-modal-title">📝 ส่งออกแบบฝึกกระดาษ (.docx)</p>' +
+      '<p class="mini-modal-body">ฟอร์มช่องคำ พร้อมป้ายเอก–โทและเส้นโยงสัมผัส ให้นักเรียนเขียนด้วยมือ (๑ บท = ๑ หน้า A4)</p>' +
+      '<label style="display:flex;align-items:center;gap:8px;margin:6px 0 10px;font-size:14px;">จำนวนบท ' +
+      '<input type="number" id="ws-stanzas" min="1" max="10" value="2" style="width:64px;padding:4px 6px;border:1px solid #d1d5db;border-radius:6px;"></label>' +
+      '<label style="display:flex;align-items:center;gap:8px;margin:0 0 6px;font-size:14px;">หัวข้อ ' +
+      '<input type="text" id="ws-title" placeholder="ไม่ใส่ก็ได้" style="flex:1;padding:4px 6px;border:1px solid #d1d5db;border-radius:6px;"></label>' +
+      '<label style="display:flex;align-items:center;gap:8px;margin:0 0 12px;font-size:14px;"><input type="checkbox" id="ws-fill"> ใส่คำที่แต่งไว้ลงในช่อง (ใช้เป็นเฉลย)</label>' +
+      '<div id="ws-status" style="font-size:12px;color:#6b7280;min-height:16px;margin-bottom:6px;"></div>' +
+      '<div class="modal-btn-row">' +
+      '<button class="modal-btn modal-btn-cancel" onclick="closeWorksheetExport()">ยกเลิก</button>' +
+      '<button class="modal-btn modal-btn-primary" id="ws-go" style="background:#0ea5e9;" onclick="doWorksheetExport()">📥 ดาวน์โหลด</button>' +
+      '</div></div>';
+    document.body.appendChild(m);
+    return m;
+  }
+  window.openWorksheetExport = function () {
+    var m = ensureModal();
+    document.getElementById('ws-stanzas').value = (typeof totalStanzas === 'number' ? totalStanzas : 2);
+    document.getElementById('ws-status').textContent = '';
+    m.classList.add('active');
+  };
+  window.closeWorksheetExport = function () {
+    var m = document.getElementById('wsExportModal'); if (m) m.classList.remove('active');
+  };
+  window.doWorksheetExport = async function () {
+    var st = Math.max(1, Math.min(10, parseInt(document.getElementById('ws-stanzas').value, 10) || 1));
+    var fill = document.getElementById('ws-fill').checked;
+    var title = document.getElementById('ws-title').value.trim();
+    var stat = document.getElementById('ws-status'), btn = document.getElementById('ws-go');
+    btn.disabled = true; stat.style.color = '#6b7280'; stat.textContent = '⏳ กำลังสร้างไฟล์...';
+    try {
+      var words = fill ? collectInputData() : null;
+      var blob = await buildWorksheetBlob(st, words, title);
+      window.saveBlobFile(blob, 'แบบฝึกโคลงสี่สุภาพ_' + st + 'บท' + (fill ? '_เฉลย' : '') + '.docx');
+      stat.textContent = '✅ ดาวน์โหลดเรียบร้อย';
+    } catch (e) {
+      stat.style.color = '#dc2626'; stat.textContent = '❌ ' + (e && e.message ? e.message : 'สร้างไฟล์ไม่สำเร็จ');
+    }
+    btn.disabled = false;
+  };
 })();
 </script>
 

@@ -1005,7 +1005,7 @@ body.cr-accepted .word-input{background:#f1f5f9;}
       <div style="display:flex;align-items:center;gap:5px;"><span style="background:#e91e63;color:white;padding:3px 8px;border-radius:4px;font-size:12px;font-weight:bold;">เชื่อม</span><span>สัมผัสระหว่างบท</span></div>
     </div>
     <ul class="kh-rules">
-      <li>คำสุดท้ายบาท ๑ (คำที่ ๗) → คำที่ ๕ ของ<strong>บาท ๒ หรือ บาท ๓</strong> (อย่างใดอย่างหนึ่ง)</li>
+      <li>คำสุดท้ายบาท ๑ (คำที่ ๗) → คำที่ ๕ ของ<strong>บาท ๒ และ บาท ๓</strong> (ต้องสัมผัสครบทั้ง ๓ จุด)</li>
       <li>คำสุดท้ายบาท ๒ (คำที่ ๗) → คำที่ ๕ ของ<strong>บาท ๔</strong></li>
       <li>คำสุดท้ายของบท (บาท ๔ คำที่ ๙) → คำที่ ๑, ๒ หรือ ๓ ของ<strong>บาท ๑ บทถัดไป</strong></li>
       <li>คำที่ ๗ บาท ๑ และคำที่ ๕ บาท ๒–๓ ควรเป็น<strong>คำสุภาพ</strong> (อนุโลมให้ใช้คำไม่สุภาพได้) · ห้ามใช้คำเดียวกันรับส่งสัมผัส · ห้ามจบบทด้วยคำตาย</li>
@@ -1967,13 +1967,13 @@ function khToneEvalData(words, st) {
 }
 
 // ===== สัมผัสบังคับของโคลงสี่สุภาพ =====
-//  คำสุดท้ายบาท ๑ (คำที่ ๗)  → คำที่ ๕ บาท ๒ หรือ บาท ๓ (อย่างใดอย่างหนึ่ง)
+//  คำสุดท้ายบาท ๑ (คำที่ ๗)  → คำที่ ๕ บาท ๒ และ บาท ๓ (ต้องสัมผัสครบทั้ง ๓ จุด — all:true)
 //  คำสุดท้ายบาท ๒ (คำที่ ๗)  → คำที่ ๕ บาท ๔
 //  คำสุดท้ายบท (บาท ๔ คำที่ ๙) → คำที่ ๑, ๒ หรือ ๓ ของบาท ๑ บทถัดไป (อย่างใดอย่างหนึ่ง)
 function khEvalLinks(words, st) {
   const links = [];
   for (let s = 1; s <= st; s++) {
-    links.push({ kind: 'in', s, send: { gid: vid(s, 1), p: 7 }, recv: [{ gid: vid(s, 2), p: 5 }, { gid: vid(s, 3), p: 5 }] });
+    links.push({ kind: 'in', s, all: true, send: { gid: vid(s, 1), p: 7 }, recv: [{ gid: vid(s, 2), p: 5 }, { gid: vid(s, 3), p: 5 }] });
     links.push({ kind: 'in', s, send: { gid: vid(s, 2), p: 7 }, recv: [{ gid: vid(s, 4), p: 5 }] });
     if (s < st) links.push({ kind: 'cross', s, send: { gid: vid(s, 4), p: 9 }, recv: [1, 2, 3].map(p => ({ gid: vid(s + 1, 1), p })) });
   }
@@ -1987,7 +1987,7 @@ function khEvalLink(L, words) {
     const key = c.owner ? c.gid + '_' + c.owner : 'e' + c.gid + '_' + c.p;
     if (!seen.has(key)) { seen.add(key); rc.push(c); }
   });
-  const res = { kind: L.kind, s: L.s, send: sC, recv: rc, matched: [], good: [], dup: false, status: 'none', badCell: null };
+  const res = { kind: L.kind, s: L.s, all: !!L.all, send: sC, recv: rc, matched: [], good: [], dup: false, unmatched: [], status: 'none', badCell: null };
   const sw = sC.word;
   if (sw && sC.unaligned) { res.status = 'unchecked'; res.badCell = sC; return res; }
   const aligned = rc.filter(c => !c.unaligned);
@@ -1997,6 +1997,14 @@ function khEvalLink(L, words) {
   if (!sw && !filled.length) return res;
   if (!sw || !filled.length) { res.status = 'pending'; return res; }
   const matched = filled.filter(c => checkSamphus(sw, c.word));
+  if (L.all) {   // ต้องสัมผัสกับทุกตำแหน่งรับที่กรอกแล้ว
+    res.matched = matched;
+    res.unmatched = filled.filter(c => !matched.includes(c));
+    res.good = matched.filter(c => !(c.word === sw || isHomophone(sw, c.word)));
+    res.dup = matched.length > 0 && !res.good.length;
+    res.status = res.unmatched.length ? (matched.length ? 'partial' : 'bad') : 'ok';
+    return res;
+  }
   if (matched.length) {
     res.matched = matched;
     res.good = matched.filter(c => !(c.word === sw || isHomophone(sw, c.word)));
@@ -2217,6 +2225,11 @@ function khRenderLink(L) {
   } else if (L.status === 'pending') {
     if (sw) khFb(sIn, '⏳ รอคำคู่สัมผัส', 'samphus-pending');
     filledR.forEach(c => khFb(recvIn(c), '⏳ รอคำส่งสัมผัส', 'samphus-pending'));
+  } else if (L.all && (L.status === 'partial' || L.status === 'bad')) {
+    // ชุดแรก: ต้องสัมผัสครบทั้ง ๓ จุด → ฟ้องเฉพาะคำรับที่ไม่สัมผัส
+    khFb(sIn, `❌ ต้องสัมผัสกับทุกจุด แต่ไม่สัมผัสกับ "${L.unmatched.map(c => c.word).join('" / "')}"${connText}`, 'samphus-incorrect');
+    L.unmatched.forEach(c => khFb(recvIn(c), `❌ ไม่สัมผัสกับ "${sw}"${connText}`, 'samphus-incorrect'));
+    L.good.forEach(c => khFb(recvIn(c), `✅ สัมผัสกับ "${sw}"${connText}`, 'samphus-correct'));
   } else if (L.status === 'partial') {
     // กรอกตำแหน่งรับไว้แล้วแต่ยังไม่สัมผัส → เตือนสีแดงที่คำนั้นทันที (ยังมีตำแหน่งรับอื่นให้ลองได้)
     const emptyR = L.recv.filter(c => !c.word && !c.unaligned);
@@ -2293,9 +2306,9 @@ function yaniAnalyze() {
   khEvalLinks(words, totalStanzas).forEach(L => {
     if (L.status !== 'bad' && L.status !== 'partial') return;
     const filled = L.recv.filter(c => c.word && !c.unaligned);
-    mark(L.send.gid, L.send.owner);
-    filled.forEach(c => mark(c.gid, c.owner));
-    issues.push({ type: 'rhyme', text: `สัมผัส${L.kind === 'cross' ? 'ข้ามบท' : 'ในบท'}ไม่ถูก (บทที่ ${L.s}): "${L.send.word}" กับ "${filled.map(c => c.word).join('" / "')}"` });
+    if (L.all && L.matched.length) { L.unmatched.forEach(c => mark(c.gid, c.owner)); }
+    else { mark(L.send.gid, L.send.owner); filled.forEach(c => mark(c.gid, c.owner)); }
+    issues.push({ type: 'rhyme', text: `สัมผัส${L.kind === 'cross' ? 'ข้ามบท' : 'ในบท'}ไม่ถูก (บทที่ ${L.s}): "${L.send.word}" กับ "${(L.all ? L.unmatched : filled).map(c => c.word).join('" / "')}"` });
   });
 
   // 3) วรรณยุกต์ (เอก/โท/คำสุภาพ/ท้ายบท)
@@ -2333,9 +2346,9 @@ function yaniEvalWords(words, st) {
   khEvalLinks(words, st).forEach(L => {
     if (L.status !== 'bad' && L.status !== 'partial') return;
     const filled = L.recv.filter(c => c.word && !c.unaligned);
-    mark(L.send.gid, L.send.owner);
-    filled.forEach(c => mark(c.gid, c.owner));
-    issues.push({ type: 'rhyme', text: `สัมผัส${L.kind === 'cross' ? 'ข้ามบท' : 'ในบท'}ไม่ถูก (บทที่ ${L.s}): "${L.send.word}" กับ "${filled.map(c => c.word).join('" / "')}"` });
+    if (L.all && L.matched.length) { L.unmatched.forEach(c => mark(c.gid, c.owner)); }
+    else { mark(L.send.gid, L.send.owner); filled.forEach(c => mark(c.gid, c.owner)); }
+    issues.push({ type: 'rhyme', text: `สัมผัส${L.kind === 'cross' ? 'ข้ามบท' : 'ในบท'}ไม่ถูก (บทที่ ${L.s}): "${L.send.word}" กับ "${(L.all ? L.unmatched : filled).map(c => c.word).join('" / "')}"` });
   });
   khToneEvalData(words, st).forEach(r => {
     if (r.st !== 'bad') return;

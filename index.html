@@ -1518,6 +1518,9 @@ function getVowelSound(word) {
     return vm[pali.mainVowel] || pali.mainVowel;
   }
 
+  // เ + อ(พยัญชนะนำ) + ... เช่น เอน เอก เอา เอะ → ตัด อ ออก ไม่ให้ถูกนับเป็นสระ เออ
+  if (w.charAt(0) === 'เ' && w.charAt(1) === 'อ' && w.charAt(2) !== 'อ') w = 'เ' + w.substring(2);
+
   if (/รรม/.test(w)) return 'อำ';
   if (/รร/.test(w))  return 'อะ';
   if (w.includes('ำ'))  return 'อำ';
@@ -1530,6 +1533,7 @@ function getVowelSound(word) {
   if (w.includes('เ') && w.includes('า')) return 'เอา';
   if (w.includes('แ') && w.includes('ะ')) return 'แอะ';
   if (w.includes('โ') && w.includes('ะ')) return 'โอะ';
+  if (w.includes('เ') && w.includes('ะ') && !w.includes('ื') && !w.includes('ี')) return 'เอะ';
   if (w.includes('แ')) return 'แอ';
   if (w.includes('โ')) return 'โอ';
   if (w.includes('ื')) return 'อื';

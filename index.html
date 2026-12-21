@@ -863,6 +863,7 @@ body.cr-accepted .word-input{background:#f1f5f9;}
 .cr-work-sn{font-size:12px;font-weight:700;color:#2563eb;margin-bottom:6px;}
 .cr-work-line{font-size:19px;color:#1e293b;line-height:2;font-family:'Sarabun',sans-serif;}
 .cr-work-line .cr-blank{color:#cbd5e1;}
+.cr-work-line .cr-bad{color:#dc2626;font-weight:700;}
 .cr-cmt-list{max-height:190px;overflow-y:auto;margin-bottom:10px;}
 .cr-cmt{background:#eff6ff;border-radius:10px;padding:9px 12px;margin-bottom:7px;font-size:14px;color:#1e3a8a;}
 .cr-cmt-meta{font-size:11px;color:#64748b;margin-top:3px;}
@@ -2301,6 +2302,45 @@ function yaniAnalyze() {
   });
   return { bad, issues, hasContent, firstProblem };
 }
+
+// ตรวจจาก "ข้อมูลคำ" ล้วน ๆ (ไม่แตะ DOM) ใช้ตรรกะเดียวกับ yaniAnalyze → ใช้ในแดชบอร์ดครู
+// คืน keys = Set ของ 'gid_ตำแหน่งเจ้าของคำ' ที่ผิด (สัมผัส/เอก-โท/ท้ายบท), issues = รายการเตือน
+function yaniEvalWords(words, st) {
+  words = words || {}; st = st || 2;
+  const keys = new Set(), issues = [];
+  let hasContent = false;
+  const gw = (gid, p) => (words['v' + gid + '_p' + p] || '').trim();
+  const gs = (gid, p) => parseInt(words['v' + gid + '_p' + p + '_sp'] || '1', 10) || 1;
+  const mark = (gid, p) => { if (gid && p) keys.add(gid + '_' + p); };
+  for (let s = 1; s <= st; s++) {
+    for (let v = 1; v <= 4; v++) {
+      const id = vid(s, v), base = KH_BASE_LEN[v];
+      let filled = 0, soiFilled = 0;
+      for (let p = 1; p <= base + 2; p++) {
+        if (!gw(id, p)) continue;
+        hasContent = true;
+        if (p <= base) filled += gs(id, p); else soiFilled++;
+      }
+      filled = Math.min(filled, base);
+      if (filled < base) issues.push({ type: 'missing', text: `บทที่ ${s} บาทที่ ${v}: ${filled === 0 ? 'ยังไม่ได้แต่ง' : 'ขาดอีก ' + (base - filled) + ' คำ'}` });
+      if (soiFilled === 1) issues.push({ type: 'missing', text: `บทที่ ${s} บาทที่ ${v}: คำสร้อยต้องมี ๒ คำ` });
+    }
+  }
+  khEvalLinks(words, st).forEach(L => {
+    if (L.status !== 'bad' && L.status !== 'partial') return;
+    const filled = L.recv.filter(c => c.word && !c.unaligned);
+    mark(L.send.gid, L.send.owner);
+    filled.forEach(c => mark(c.gid, c.owner));
+    issues.push({ type: 'rhyme', text: `สัมผัส${L.kind === 'cross' ? 'ข้ามบท' : 'ในบท'}ไม่ถูก (บทที่ ${L.s}): "${L.send.word}" กับ "${filled.map(c => c.word).join('" / "')}"` });
+  });
+  khToneEvalData(words, st).forEach(r => {
+    if (r.st !== 'bad') return;
+    mark(r.gid, r.p);
+    issues.push({ type: 'tone', text: `บทที่ ${r.s} บาทที่ ${r.vi} คำที่ ${r.p} "${r.word}": ${r.msg}` });
+  });
+  return { keys, issues, hasContent };
+}
+window.yaniEvalWords = yaniEvalWords;
 
 // ปรับขนาดตัวอักษรให้บทประพันธ์พอดีกับภาพ (วรรคหน้าชิดขวา / วรรคหลังชิดซ้าย)
 function khBlockW(ctx, stanzas) {
@@ -4173,6 +4213,7 @@ document.addEventListener('DOMContentLoaded', async () => {
 
   function renderWork(data) {
     var st = data.stanzas || 2, words = data.words || {}, html = '', any = false;
+    var bad = window.yaniEvalWords(words, st).keys;   // คำที่ผิดตามกล่องตรวจ → สีแดง
     for (var s = 1; s <= st; s++) {
       var lines = '';
       for (var v = 1; v <= 4; v++) {
@@ -4181,7 +4222,7 @@ document.addEventListener('DOMContentLoaded', async () => {
           if (!gapDone && p > 5) { parts.push('<span class="cr-gap"></span>'); gapDone = true; }
           var w = words['v' + gid + '_p' + p];
           var sp = parseInt(words['v' + gid + '_p' + p + '_sp'] || '1', 10) || 1;
-          if (w) { parts.push(esc(w)); has = true; any = true; p += sp - 1; }
+          if (w) { parts.push(bad.has(gid + '_' + p) ? '<span class="cr-bad">' + esc(w) + '</span>' : esc(w)); has = true; any = true; p += sp - 1; }
           else parts.push('<span class="cr-blank">＿</span>');
         }
         lines += '<div class="cr-work-line">' + parts.join(' ') + '</div>';
@@ -6101,6 +6142,78 @@ document.addEventListener('DOMContentLoaded', async () => {
     }
     crOpenPracticePrint(items, meta);
   };
+
+
+  // ============================================================
+  // ===== เตือนก่อน บันทึกภาพ / Word / พิมพ์ ถ้านักเรียนยังแต่งไม่ถูกต้อง =====
+  // ============================================================
+  function crEnsureWarnModal() {
+    var m = $('crWarnModal');
+    if (m) return m;
+    m = document.createElement('div');
+    m.id = 'crWarnModal'; m.className = 'cr-overlay'; m.style.zIndex = '12300';
+    m.innerHTML =
+      '<div class="cr-card" style="max-width:460px;">' +
+        '<h2 class="cr-title" id="cr-warn-title">⚠️ ยังมีจุดที่ไม่ถูกต้อง</h2>' +
+        '<p class="cr-sub" id="cr-warn-sum"></p>' +
+        '<ul id="cr-warn-list" style="margin:0 0 14px;padding-left:20px;font-size:14px;line-height:1.7;color:#b91c1c;max-height:34vh;overflow-y:auto;"></ul>' +
+        '<button class="cr-btn cr-btn-primary" onclick="crWarnBack()">✏️ ยกเลิก (กลับไปตรวจ/แก้ไข)</button>' +
+        '<button class="cr-btn cr-btn-ghost" id="cr-warn-go" onclick="crWarnGo()">ดำเนินการต่อทั้งที่ยังไม่ถูก</button>' +
+      '</div>';
+    document.body.appendChild(m);
+    return m;
+  }
+  var crWarnPending = null;
+  window.crWarnBack = function () { crWarnPending = null; $('crWarnModal').classList.remove('active'); };
+  window.crWarnGo = function () {
+    var fn = crWarnPending; crWarnPending = null;
+    $('crWarnModal').classList.remove('active');
+    if (fn) fn();
+  };
+  // items = รายการผลงาน {name, words, stanzas}; ถ้ามีคนที่ยังไม่ถูก → เปิดคำเตือน แล้วค่อยเรียก proceed
+  function crGuardItems(label, items, self, proceed) {
+    var bads = [];
+    items.forEach(function (it) {
+      var ev = window.yaniEvalWords(it.words || {}, it.stanzas || 2);
+      if (ev.hasContent && ev.issues.length) bads.push({ name: it.name || 'นักเรียน', issues: ev.issues });
+    });
+    if (!bads.length) { proceed(); return; }
+    crEnsureWarnModal();
+    crWarnPending = proceed;
+    $('cr-warn-title').textContent = '⚠️ ยังมีจุดที่ไม่ถูกต้องก่อน' + label;
+    var li = [];
+    if (items.length === 1) {
+      $('cr-warn-sum').textContent = (self ? 'ผลงานของคุณ' : 'ผลงานของ ' + bads[0].name) + ' พบ ' + bads[0].issues.length + ' จุดที่สัมผัส/วรรณยุกต์ยังไม่ถูกหรือคำยังไม่ครบ';
+      bads[0].issues.slice(0, 8).forEach(function (i) { li.push('<li>' + (i.type === 'missing' ? '✍️ ' : '🔴 ') + esc(i.text) + '</li>'); });
+      if (bads[0].issues.length > 8) li.push('<li>… และอีก ' + (bads[0].issues.length - 8) + ' จุด</li>');
+    } else {
+      $('cr-warn-sum').textContent = 'มี ' + bads.length + ' จาก ' + items.length + ' คนที่ผลงานยังไม่ถูกต้อง';
+      bads.slice(0, 12).forEach(function (b) { li.push('<li>' + esc(b.name) + ' — ' + b.issues.length + ' จุด</li>'); });
+      if (bads.length > 12) li.push('<li>… และอีก ' + (bads.length - 12) + ' คน</li>');
+    }
+    $('cr-warn-list').innerHTML = li.join('');
+    $('cr-warn-go').textContent = 'ดำเนินการต่อทั้งที่ยังไม่ถูก (' + label + ')';
+    $('crWarnModal').classList.add('active');
+  }
+  function crWrapGuard(name, label, getItems, self) {
+    var orig = window[name];
+    if (typeof orig !== 'function') return;
+    window[name] = function () {
+      var args = arguments, ctx = this;
+      var items = getItems.apply(null, args) || [];
+      var isSelf = typeof self === 'function' ? self.apply(null, args) : !!self;
+      crGuardItems(label, items, isSelf, function () { return orig.apply(ctx, args); });
+    };
+  }
+  crWrapGuard('crExportOneDocx', 'ส่งออก Word', function () { var it = crCurrentItem(); return it ? [it] : []; });
+  crWrapGuard('crExportOneImage', 'บันทึกภาพ', function () { var it = crCurrentItem(); return it ? [it] : []; });
+  crWrapGuard('crExportAllDocx', 'ส่งออก Word', function () { return crSortedStudents(); });
+  crWrapGuard('crExportAllImages', 'บันทึกภาพ', function () { return crSortedStudents(); });
+  crWrapGuard('crPrintPractice', 'พิมพ์', function (mode) {
+    if (mode === 'self') { var cw = collectWork(); return [{ name: S.studentName, words: cw.words, stanzas: cw.stanzas }]; }
+    if (mode === 'one') { var it = crCurrentItem(); return it ? [it] : []; }
+    return crSortedStudents();
+  }, function (mode) { return mode === 'self'; });
 
 
   // ============================================================
